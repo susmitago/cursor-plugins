@@ -343,7 +343,7 @@ Author values match each plugin’s `plugin.json` `author.name` (Cursor lists `p
 
 ## Repository structure
 
-This is a multi-plugin marketplace repository. The root `.cursor-plugin/marketplace.json` lists all plugins, and each plugin has its own manifest:
+This is a multi-plugin marketplace repository. The [root marketplace manifest](.cursor-plugin/marketplace.json) lists all plugins. Compare entries with the [plugin validator](scripts/validate-plugins.mjs) when adding a plugin. Each plugin has its own manifest:
 
 ```
 plugins/
