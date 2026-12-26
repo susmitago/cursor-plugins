@@ -69,10 +69,31 @@ elif raw=$(gh pr list --author "@me" --state all --limit 1000 \
 fi
 [ -s "$prs" ] || echo "[]" > "$prs"
 
-# Transcripts dir: ~/.cursor/projects/<slugified-repo-path>/agent-transcripts.
+# Cursor keeps a repo's chats in ~/.cursor/projects/<slug>/agent-transcripts.
 slug=$(printf '%s' "$main_wt" | sed 's#^/##; s#/#-#g')
-transcripts="$HOME/.cursor/projects/$slug/agent-transcripts"
+cursor_chats="$HOME/.cursor/projects/$slug/agent-transcripts"
+# Claude Code keeps them in ~/.claude/projects/<slug>, one directory per
+# directory a session started in, with every other character as a dash.
+claude_projects="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects"
+claude_slug() { printf '%s' "$1" | sed 's#[^A-Za-z0-9]#-#g'; }
 now=$(date +%s)
+
+# Print, NUL-separated, the files under the given directories that mention
+# worktree $1. Match the path followed by "/" or a quote so glint-482 does not
+# match glint-482-r37. -F because a path is text, not a pattern. grep covers
+# machines without rg, where a failed search would read as "no recent chat".
+chats_mentioning() {
+	local wt="$1"; shift
+	if command -v rg >/dev/null 2>&1; then
+		rg -l -0 -F --hidden --no-ignore -e "${wt}/" -e "${wt}\"" -- "$@" 2>/dev/null
+	else
+		grep -rlF --null -e "${wt}/" -e "${wt}\"" -- "$@" 2>/dev/null
+	fi
+}
+
+if [ ! -d "$cursor_chats" ] && [ ! -d "$claude_projects" ]; then
+	echo "warn: no chat transcripts found; LAST_CHAT was not checked, so confirm a safe worktree is not in use" >&2
+fi
 
 echo "# base: $base"
 printf "SIZE\tAGE\tMERGED\tDIRTY\tREMOTE\tPR\tLAST_CHAT\tBUCKET\tWORKTREE\n"
@@ -108,12 +129,18 @@ git worktree list --porcelain | awk '/^worktree /{print $2}' | while read -r wt;
 		'.[] | select(.head==$b) | "#\(.number)/\(.state)"' "$prs" 2>/dev/null | head -1)
 	[ -z "$pr" ] && pr="-"
 
-	# Most recent chat whose transcript operated in this worktree. Match path
-	# followed by "/" or a quote so glint-482 does not match glint-482-r37.
+	# Most recent chat whose transcript operated in this worktree. A Claude Code
+	# session may have started in the main worktree, this one, or a subdirectory
+	# of either, hence the trailing globs.
 	last="-"; last_ts=0
-	if [ -d "$transcripts" ]; then
-		f=$(rg -l -e "${wt}/" -e "${wt}\"" "$transcripts" 2>/dev/null \
-			| xargs stat "${stat_fmt[@]}" 2>/dev/null | sort -rn | head -1)
+	chat_dirs=()
+	for dir in "$cursor_chats" "$claude_projects/$(claude_slug "$main_wt")"* \
+		"$claude_projects/$(claude_slug "$wt")"*; do
+		[ -d "$dir" ] && chat_dirs+=("$dir")
+	done
+	if [ ${#chat_dirs[@]} -gt 0 ]; then
+		f=$(chats_mentioning "$wt" "${chat_dirs[@]}" \
+			| xargs -0 stat "${stat_fmt[@]}" 2>/dev/null | sort -rn | head -1)
 		if [ -n "$f" ]; then last_ts=$(echo "$f" | awk '{print $1}')
 			last=$(fmt_day "$last_ts" 2>/dev/null); fi
 	fi
